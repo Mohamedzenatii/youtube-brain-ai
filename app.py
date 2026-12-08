@@ -1,119 +1,147 @@
-import re
+import os
+import tempfile
 import streamlit as st
 from brain import (
-    extract_video_id, get_transcript, build_learning_notes,
-    translate_text, format_timestamp
+    extract_video_id, get_transcript, transcribe_local_file,
+    build_learning_notes, answer_question, translate_text, format_timestamp
 )
 
 st.set_page_config(page_title="YouTube Brain AI | Tech With Zen", page_icon="🧠", layout="wide")
-
 st.markdown("""
 <style>
 .block-container {max-width: 1050px; padding-top: 2rem;}
 .hero {padding: 1.5rem; border-radius: 18px; background: linear-gradient(120deg,#111827,#253b63); color: white;}
 .hero h1 {margin:0; font-size:2.2rem;}
 .hero p {color:#dbeafe; margin-bottom:0;}
-.small-muted {color: #888; font-size: .9rem;}
 </style>
 """, unsafe_allow_html=True)
-
-st.markdown('<div class="hero"><h1>🧠 YouTube Brain AI</h1><p>Understand the important parts of a video — without watching it all. · Tech With Zen</p></div>', unsafe_allow_html=True)
-st.write("")
+st.markdown('<div class="hero"><h1>🧠 YouTube Brain AI</h1><p>Understand videos, extract key ideas, and ask questions. · Tech With Zen</p></div>', unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("⚙️ Settings")
-    output_language = st.text_input("Output language code", value="ar", help="Examples: ar (Arabic), en (English), fr (French), es (Spanish), de (German), tr (Turkish).")
+    output_language = st.text_input("Output language code", value="ar", help="Examples: ar, en, fr, es, de, tr.")
     summary_size = st.select_slider("Summary length", options=["Short", "Medium", "Detailed"], value="Medium")
-    st.caption("Free mode: uses available YouTube captions and a local extractive summarizer. Translation uses an optional public service and may be rate-limited.")
+    st.caption("Free-first mode. Captions and extractive summaries are processed locally. Translation uses an optional public service.")
     st.divider()
     st.markdown("**Tech With Zen**\nAI · Technology · News · Tutorials")
 
-st.subheader("1. Paste a YouTube link")
-url = st.text_input("YouTube URL", placeholder="https://www.youtube.com/watch?v=...")
-analyze = st.button("🧠 Analyze video", type="primary", use_container_width=True)
+st.subheader("1. Get the transcript")
+tab_youtube, tab_upload = st.tabs(["▶️ YouTube captions", "🎙️ Local Whisper (upload file)"])
 
-if analyze:
-    video_id = extract_video_id(url)
-    if not video_id:
-        st.error("Please enter a valid YouTube video URL.")
-        st.stop()
-    with st.spinner("Getting available captions..."):
+with tab_youtube:
+    url = st.text_input("YouTube URL", placeholder="https://www.youtube.com/watch?v=...", key="youtube_url")
+    if st.button("Get captions and analyze", type="primary", use_container_width=True):
+        video_id = extract_video_id(url)
+        if not video_id:
+            st.error("Enter a valid YouTube URL.")
+        else:
+            try:
+                with st.spinner("Loading available captions..."):
+                    rows, language, source = get_transcript(video_id)
+                st.session_state["transcript"] = rows
+                st.session_state["source_language"] = language
+                st.session_state["transcript_source"] = source
+                st.session_state["video_id"] = video_id
+                st.session_state.pop("translated", None)
+                st.success(f"Loaded {len(rows)} caption segments.")
+            except Exception as exc:
+                st.error(f"Could not load captions: {exc}")
+                st.info("This video may have captions disabled, be restricted, or block transcript access. You can instead upload a media file you are authorized to use in the Whisper tab.")
+
+with tab_upload:
+    st.write("Upload an audio/video file that you own or are authorized to process. Whisper runs locally on the machine hosting this app.")
+    media = st.file_uploader("Audio or video file", type=["mp3","wav","m4a","mp4","mpeg","mpga","webm","ogg","flac"])
+    model_size = st.selectbox("Whisper model", ["tiny", "base", "small"], index=1, help="Tiny is fastest; small is more accurate but needs more RAM and time.")
+    if st.button("Transcribe locally with Whisper", use_container_width=True, disabled=media is None):
+        temp_path = None
         try:
-            transcript, source_language, caption_kind = get_transcript(video_id)
+            suffix = os.path.splitext(media.name)[1] or ".media"
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                tmp.write(media.getvalue())
+                temp_path = tmp.name
+            with st.spinner("Loading Whisper model and transcribing. First run downloads the model; this may take time..."):
+                rows, language, source = transcribe_local_file(temp_path, model_size)
+            st.session_state["transcript"] = rows
+            st.session_state["source_language"] = language
+            st.session_state["transcript_source"] = source
+            st.session_state["video_id"] = media.name
+            st.session_state.pop("translated", None)
+            st.success(f"Transcribed {len(rows)} segments. Detected language: {language}.")
         except Exception as exc:
-            st.error(f"Could not retrieve captions: {exc}")
-            st.info("This video may have captions disabled, be restricted, or block transcript access. Try another public video with captions.")
-            st.stop()
+            st.error(str(exc))
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                os.remove(temp_path)
 
-    if not transcript:
-        st.error("No usable transcript was found.")
-        st.stop()
-
-    notes = build_learning_notes(transcript, summary_size)
-    st.session_state["notes"] = notes
-    st.session_state["source_language"] = source_language
-    st.session_state["caption_kind"] = caption_kind
-    st.session_state["video_id"] = video_id
-    st.session_state["output_language"] = output_language.strip().lower() or "ar"
-
-if "notes" in st.session_state:
-    notes = st.session_state["notes"]
-    source_language = st.session_state["source_language"]
-    st.success(f"Transcript loaded · source language: {source_language} · captions: {st.session_state['caption_kind']}")
-    st.subheader("2. Your learning brief")
-
-    target = st.session_state.get("output_language", "ar")
-    content = {
-        "summary": notes["summary"],
-        "explanation": notes["explanation"],
-        "key_points": notes["key_points"],
-        "terms": notes["terms"],
-    }
-    if target and target != source_language:
-        if st.button(f"🌍 Translate results to: {target}", use_container_width=True):
-            with st.spinner("Translating the learning brief..."):
-                try:
+if "transcript" in st.session_state:
+    rows = st.session_state["transcript"]
+    language = st.session_state.get("source_language", "unknown")
+    st.divider()
+    st.success(f"Transcript ready · {st.session_state.get('transcript_source')} · language: {language}")
+    notes = build_learning_notes(rows, summary_size)
+    st.subheader("2. Learning brief")
+    target = output_language.strip().lower() or language
+    content = {"summary": notes["summary"], "explanation": notes["explanation"],
+               "key_points": notes["key_points"], "terms": notes["terms"]}
+    if target and target != language:
+        if st.button(f"🌍 Translate brief to {target}", use_container_width=True):
+            try:
+                with st.spinner("Translating..."):
                     st.session_state["translated"] = {
                         key: translate_text(value, target) if isinstance(value, str)
                         else [translate_text(item, target) for item in value]
                         for key, value in content.items()
                     }
-                    st.success("Translation ready.")
-                except Exception as exc:
-                    st.warning(f"Translation is temporarily unavailable: {exc}. Showing the original transcript language.")
-
+                st.success("Translation ready.")
+            except Exception as exc:
+                st.warning(f"Translation unavailable right now: {exc}")
     result = st.session_state.get("translated", content)
-    col1, col2 = st.columns(2)
-    with col1:
+    left, right = st.columns(2)
+    with left:
         st.markdown("### 📝 Summary")
         st.write(result["summary"])
-    with col2:
-        st.markdown("### 💡 Simple explanation")
+    with right:
+        st.markdown("### 💡 Explanation")
         st.write(result["explanation"])
-
     st.markdown("### 🎯 Key takeaways")
     for point in result["key_points"]:
         st.markdown(f"- {point}")
-
-    st.markdown("### 📚 Important terms")
+    st.markdown("### 📚 Repeated terms")
     for term in result["terms"]:
         st.markdown(f"- {term}")
-
-    st.markdown("### ⏱️ Transcript highlights")
+    st.markdown("### ⏱️ Highlights")
     for item in notes["highlights"]:
         st.markdown(f"**[{format_timestamp(item['start'])}]** {item['text']}")
 
+    st.divider()
+    st.subheader("3. Ask the transcript")
+    st.caption("Answers are grounded in matching transcript passages. This V2 retrieval feature does not invent information or generate unsupported answers.")
+    question = st.text_input("Ask a question about this video", placeholder="What are the three main ideas?")
+    if st.button("Find answer in transcript", disabled=not question.strip()):
+        matches = answer_question(rows, question)
+        st.session_state["qa_matches"] = matches
+        st.session_state["qa_question"] = question
+    if st.session_state.get("qa_question"):
+        st.markdown(f"**Question:** {st.session_state['qa_question']}")
+        matches = st.session_state.get("qa_matches", [])
+        if matches:
+            st.markdown("**Relevant passages from the transcript:**")
+            for item in matches:
+                st.info(f"[{format_timestamp(item['start'])}] {item['text']}")
+        else:
+            st.warning("I could not find a matching passage in this transcript. Try different keywords or ask in the transcript's original language.")
+
     export_text = (
         "# YouTube Brain AI — Learning Notes\n\n"
-        f"Video ID: {st.session_state['video_id']}\n"
-        f"Source language: {source_language}\n\n"
-        f"## Summary\n{result['summary']}\n\n"
-        f"## Simple explanation\n{result['explanation']}\n\n"
-        "## Key takeaways\n" + "\n".join(f"- {x}" for x in result["key_points"]) +
-        "\n\n## Important terms\n" + "\n".join(f"- {x}" for x in result["terms"]) +
-        "\n\n## Highlights\n" + "\n".join(f"- [{format_timestamp(x['start'])}] {x['text']}" for x in notes["highlights"])
+        f"Source: {st.session_state.get('video_id','uploaded file')}\n"
+        f"Language: {language}\n\n## Summary\n{result['summary']}\n\n"
+        f"## Explanation\n{result['explanation']}\n\n## Key takeaways\n"
+        + "\n".join(f"- {x}" for x in result["key_points"])
+        + "\n\n## Repeated terms\n" + "\n".join(f"- {x}" for x in result["terms"])
+        + "\n\n## Transcript highlights\n"
+        + "\n".join(f"- [{format_timestamp(x['start'])}] {x['text']}" for x in notes["highlights"])
     )
-    st.download_button("⬇️ Download learning notes (.md)", export_text, file_name="youtube-brain-notes.md", mime="text/markdown", use_container_width=True)
+    st.download_button("⬇️ Download notes (.md)", export_text, file_name="youtube-brain-notes.md", mime="text/markdown", use_container_width=True)
 
 st.divider()
-st.caption("Important: summaries are generated from captions, not from the video’s visuals. Accuracy depends on caption quality and availability. This project does not bypass private videos, paywalls, or access restrictions.")
+st.caption("Privacy and limits: uploaded files are processed by the machine hosting this app and temporary files are deleted after transcription. Whisper is optional and runs locally. YouTube caption access depends on availability and platform restrictions. No private videos, paywalls, or access controls are bypassed.")
