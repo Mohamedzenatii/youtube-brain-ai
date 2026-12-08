@@ -1,0 +1,2 @@
+# Optional dependency: install only if you want local Whisper transcription.
+faster-whisper>=1.1,<2
