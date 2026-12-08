@@ -1,27 +1,27 @@
 # 🧠 YouTube Brain AI
 
-**A free, multilingual learning assistant for YouTube videos — built for Tech With Zen.**
+**A free-first, multilingual video learning assistant by Tech With Zen.**
 
-Paste a public YouTube URL and turn available captions into a concise learning brief with key points, repeated terms, and timestamped highlights.
+Turn available YouTube captions or your own uploaded media into learning notes. Ask questions and find relevant passages with timestamps.
 
-## Features (V1)
+## V2 features
 
-- Extract captions from videos where captions are available and accessible.
+- Fetch available captions from public YouTube videos.
 - Prefer human-created captions when available.
-- Generate an extractive summary and key takeaways locally with Python.
-- Display timestamped transcript highlights.
-- Optional translation of the learning brief using the public Google Translate service through `deep-translator`.
-- Export notes as Markdown.
-- Responsive Streamlit interface; works in a mobile browser.
+- Extractive summary, key takeaways, repeated terms, and timestamped highlights.
+- Optional translation to language codes supported by the translation service.
+- **Optional local Whisper transcription** for user-uploaded audio/video files.
+- **Transcript Q&A retrieval**: finds relevant passages and timestamps. It does not fabricate answers.
+- Markdown export.
+- Streamlit interface suitable for mobile browsers.
 
-## Important language note
+## Important: what "multilingual" means
 
-The app can read any language supported by the available YouTube captions. For translated output, enter a language code supported by the translation service (examples: `ar`, `en`, `fr`, `es`, `de`, `tr`). Coverage depends on the source captions and the external translation service. Translation is optional, free-tier availability is not guaranteed, and rate limits or service changes may temporarily interrupt it.
+The app can process the language of captions it can access. Whisper can detect many spoken languages in uploaded files. Translation coverage depends on the external translation provider and may be rate-limited. No system can guarantee every language for every video.
 
-## Run on Android (Termux)
+## Run on Android with Termux
 
-1. Install Termux from its official F-Droid or GitHub distribution.
-2. Open Termux and run:
+Basic captions mode:
 
 ```bash
 pkg update && pkg upgrade -y
@@ -33,7 +33,17 @@ pip install -r requirements.txt
 streamlit run app.py --server.address 0.0.0.0
 ```
 
-3. Open the local address shown by Streamlit in your Android browser (usually `http://127.0.0.1:8501`).
+Open `http://127.0.0.1:8501` in your Android browser.
+
+### Optional Whisper on Android
+
+Whisper requires more storage, RAM, CPU time, and compatible native dependencies. It may be very slow or fail on some Android devices. Install only if your Termux environment supports it:
+
+```bash
+pip install -r requirements-whisper.txt
+```
+
+Start with the `tiny` model. The first run downloads model weights. For reliable Whisper performance, a computer is recommended.
 
 ## Run on a computer
 
@@ -41,17 +51,24 @@ streamlit run app.py --server.address 0.0.0.0
 git clone https://github.com/Mohamedzenatii/youtube-brain-ai.git
 cd youtube-brain-ai
 python -m venv .venv
-# Activate the environment, then:
+# Activate the environment
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Deploy free with Streamlit Community Cloud
+Optional local Whisper:
 
-1. Sign in at https://share.streamlit.io/ using GitHub.
-2. Create an app from `Mohamedzenatii/youtube-brain-ai`.
-3. Select branch `main` and main file `app.py`.
-4. Deploy. Free hosting has usage and resource limits; availability and policies may change.
+```bash
+pip install -r requirements-whisper.txt
+```
+
+Choose the Whisper tab, upload a media file you own or are authorized to process, and select a model. Whisper runs on the host machine; no paid API key is needed. Model weights are downloaded on first use.
+
+## Free deployment
+
+The captions and retrieval features can be deployed on Streamlit Community Cloud, subject to its current resource limits. Local Whisper is not recommended on a small free cloud instance because model downloads, memory, CPU, and execution time may exceed its limits.
+
+Deploy from https://share.streamlit.io/ using repository `Mohamedzenatii/youtube-brain-ai`, branch `main`, file `app.py`.
 
 ## Project structure
 
@@ -60,27 +77,28 @@ youtube-brain-ai/
 ├── app.py
 ├── brain.py
 ├── requirements.txt
+├── requirements-whisper.txt
 ├── README.md
 ├── .gitignore
-├── .streamlit/
-│   └── config.toml
-└── tests/
-    └── test_brain.py
+├── .streamlit/config.toml
+├── tests/test_brain.py
+└── .github/workflows/tests.yml
 ```
 
-## Limitations and responsible use
+## Accuracy, privacy, and responsible use
 
-- This V1 summarizes captions, not the video image, music, or on-screen text.
-- A video without accessible captions cannot be summarized by this V1.
-- YouTube may restrict transcript access; the app does not bypass private-video access, paywalls, or other restrictions.
-- The summary is extractive and should be checked against the original video for important or sensitive decisions.
-- Translation uses a third-party public service. Do not submit confidential content.
+- Summaries and Q&A are grounded in transcript text, not visual scenes, slides, or on-screen text.
+- Q&A returns matching source passages instead of inventing a natural-language answer.
+- If captions are unavailable, use the optional Whisper upload workflow with a file you are authorized to process.
+- The app does not download YouTube videos or bypass private-video access, paywalls, or other restrictions.
+- Uploaded media is temporarily written for local Whisper processing and the temporary file is deleted after processing. The transcript remains in Streamlit session memory while the session is active.
+- Translation is an optional third-party service; do not send confidential transcripts to it.
 
 ## Roadmap
 
-- V1: captions, extractive summary, highlights, optional translation, Markdown export.
-- V2: optional local speech-to-text (Whisper), chapter detection, richer notes, and downloadable PDF.
-- V3: question answering grounded in transcript segments and multilingual interface.
+- V1: captions, extractive summary, translation, Markdown export.
+- V2: local Whisper upload, transcript question retrieval, expanded language handling.
+- Future: semantic retrieval, chapter extraction, PDF export, and optional local language-model explanations.
 
 ## License
 
